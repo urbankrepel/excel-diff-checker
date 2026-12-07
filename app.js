@@ -100,7 +100,7 @@ async function run() {
       ignored: [...ignored], loose: $('trim').checked, onlyChanged: $('onlyd').checked
     });
     if (token !== runToken) return;           // a newer run superseded this one
-    RES = r; setStatus(''); render();
+    RES = r; sort = { k: null, dir: 1 }; setStatus(''); render();
   } catch (e) { setStatus(''); showErr(e.message); }
 }
 
@@ -116,18 +116,58 @@ function render() {
   sum.querySelectorAll('.chip').forEach(b => b.onclick = () => { show[b.dataset.k] = !show[b.dataset.k]; render(); });
 
   if (!items.length) { $('result').innerHTML = '<div class="msg">✅ No differences – the two sheets are identical.</div>'; LIST = []; return; }
-  LIST = items.filter(o => show[o.t]);
+  BASE = items.filter(o => show[o.t]);
+  LIST = sortedList();
   if (!LIST.length) { $('result').innerHTML = '<div class="msg">Nothing to show – turn a filter back on.</div>'; return; }
 
   const width = W_ST + W_ROW + cols.length * COL_W;
   let h = `<div class="wrap" id="wrap"><table style="width:${width}px"><colgroup><col style="width:${W_ST}px"><col style="width:${W_ROW}px">` +
-    cols.map(() => `<col style="width:${COL_W}px">`).join('') + '</colgroup><thead><tr><th>Status</th><th>Row</th>' +
-    cols.map(x => `<th title="${esc(x)}">${esc(x)}</th>`).join('') + '</tr></thead><tbody id="tb"></tbody></table></div>';
+    cols.map(() => `<col style="width:${COL_W}px">`).join('') + '</colgroup><thead><tr><th data-s="st">Status<i class="ar"></i></th><th data-s="row">Row<i class="ar"></i></th>' +
+    cols.map((x, j) => `<th data-s="${j}" title="${esc(x)}">${esc(x)}<i class="ar"></i></th>`).join('') + '</tr></thead><tbody id="tb"></tbody></table></div>';
   h += `<div class="note">${LIST.length.toLocaleString()} row(s) shown. Row numbers are Excel rows. Changed cells show <span style="color:var(--rem);text-decoration:line-through">old</span> → <b style="color:var(--add)">new</b>.</div>`;
   if (hidden) h += `<div class="note">${hidden} unchanged column(s) hidden (untick “Show only key + changed columns” to see them).</div>`;
   if (ign.length) h += `<div class="note">Ignored when comparing: ${esc(ign.join(', '))}</div>`;
   $('result').innerHTML = h;
   $('wrap').addEventListener('scroll', schedulePaint, { passive: true });
+  $('wrap').querySelector('thead').addEventListener('click', onSortClick);
+  updateArrows();
+  paint();
+}
+
+/* ---------- sorting: click a header = asc, again = desc, again = original order ---------- */
+let BASE = [], sort = { k: null, dir: 1 };
+const ST_ORDER = { rem: 0, chg: 1, add: 2 };
+const cellOf = (o, k) => k === 'st' ? ST_ORDER[o.t] : k === 'row' ? (o.rb != null ? o.rb : o.ra) : (o.b || o.a)[k];
+function cmp(x, y) {
+  const xe = x === '' || x == null, ye = y === '' || y == null;
+  if (xe || ye) return xe === ye ? 0 : (xe ? 1 : -1);          // empty values always last
+  const nx = typeof x === 'number' ? x : Number(x), ny = typeof y === 'number' ? y : Number(y);
+  if (Number.isFinite(nx) && Number.isFinite(ny)) return nx - ny;
+  return String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: 'base' });
+}
+function sortedList() {
+  if (sort.k === null) return BASE;
+  const k = sort.k, d = sort.dir;
+  return BASE.map(o => [cellOf(o, k), o]).sort((p, q) => {
+    const pe = p[0] === '' || p[0] == null, qe = q[0] === '' || q[0] == null;
+    return (pe || qe) ? cmp(p[0], q[0]) : d * cmp(p[0], q[0]);
+  }).map(p => p[1]);
+}
+function updateArrows() {
+  document.querySelectorAll('#wrap th[data-s]').forEach(th => {
+    const on = String(sort.k) === th.dataset.s;
+    th.querySelector('.ar').textContent = on ? (sort.dir === 1 ? ' ▲' : ' ▼') : '';
+  });
+}
+function onSortClick(e) {
+  const th = e.target.closest('th[data-s]'); if (!th) return;
+  const k = th.dataset.s === 'st' || th.dataset.s === 'row' ? th.dataset.s : Number(th.dataset.s);
+  if (sort.k !== k) sort = { k, dir: 1 };
+  else if (sort.dir === 1) sort.dir = -1;
+  else sort = { k: null, dir: 1 };
+  LIST = sortedList();
+  updateArrows();
+  $('wrap').scrollTop = 0;
   paint();
 }
 

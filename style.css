@@ -42,3 +42,4 @@ td.diff .o{color:var(--rem);text-decoration:line-through;margin-right:6px}
 td.diff .nw{color:var(--add);font-weight:600}
 .note{color:var(--mute);font-size:12px;margin-top:8px}
 .err{color:var(--rem);margin-top:10px}
+th[data-s]{cursor:pointer;user-select:none}th[data-s]:hover{color:var(--ink)}th .ar{font-style:normal;color:var(--acc)}
