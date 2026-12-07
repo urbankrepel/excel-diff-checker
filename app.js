@@ -1,9 +1,10 @@
 'use strict';
-const $ = id => document.getElementById(id);
+// a missing element (e.g. a stale cached index.html) must never crash the app, so fall back to a detached node
+const $ = id => document.getElementById(id) || document.createElement('div');
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 /* ---------- worker RPC ---------- */
-const worker = new Worker('worker.js');
+const worker = new Worker('worker.js?v=4');
 const pending = new Map();
 let seq = 0;
 worker.onmessage = e => {
@@ -112,7 +113,7 @@ async function run() {
   if (!(loaded.a && loaded.b)) return;
   const token = ++runToken;
   if (!$('key').value || !compare.size) {   // first use: the user has to choose
-    RES = null; setStatus(''); $('summary').classList.add('hidden');
+    clearTimeout(qt); RES = null; setStatus(''); $('summary').classList.add('hidden');
     $('result').innerHTML = '<div class="msg"><b>Choose what to compare</b><br>' +
       (!$('key').value ? '1. Pick the <b>match column</b> that identifies a row (e.g. an ID).<br>' : '') +
       (!compare.size ? (!$('key').value ? '2. ' : '') + 'Tick the <b>columns that count as a difference</b>.<br>' : '') +
@@ -177,6 +178,7 @@ function hay(o, col) {                       // lower-cased searchable text, cac
   return o[key];
 }
 function applyFilters() {
+  if (!RES || !document.getElementById('wrap')) return;
   const q = F.q.trim().toLowerCase(), chg = F.chg === 'all' ? -1 : Number(F.chg);
   BASE = RES.items.filter(o => show[o.t] &&
     (chg < 0 || (o.t === 'chg' && o.d.includes(chg))) &&
