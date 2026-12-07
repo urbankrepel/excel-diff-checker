@@ -24,25 +24,20 @@ const handlers = {
       for (const v of ua) if (v !== '' && vb.has(v)) hit++;
       stats[c] = { ov: hit / Math.max(ua.size, 1), uq: ua.size / Math.max(A.rows.length, 1) };
     }
-    // key = column that best identifies rows in both files;
-    // ignored = columns sharing no value at all (regenerated IDs, export dates ...)
+    // suggestion only: the column that best identifies rows in both files
     let key = null, best = 0.5;
     for (const c of common) { const s = stats[c].ov * stats[c].uq; if (s > best) { best = s; key = c; } }
-    const ignored = common.filter(c => c !== key && stats[c].ov === 0);
-    return { cols, key, ignored, nA: A.rows.length, nB: B.rows.length };
+    return { cols, suggested: key, nA: A.rows.length, nB: B.rows.length };
   },
-  diff({ sa, sb, key, ignored, loose, onlyChanged }) {
+  diff({ sa, sb, key, compare, loose, onlyChanged }) {
     const A = parseSheet('a', sa), B = parseSheet('b', sb);
-    const ign = new Set(ignored);
-    const all = [...new Set([...A.headers, ...B.headers])];
-    const cols = all.filter(c => !ign.has(c));
+    // column 0 is the match key; the rest are the columns that count as a difference
+    const cols = [key, ...compare.filter(c => c !== key)];
     const ia = cols.map(c => A.hidx.has(c) ? A.hidx.get(c) : -1);
     const ib = cols.map(c => B.hidx.has(c) ? B.hidx.get(c) : -1);
     const norm = loose ? s => s.trim().replace(/\s+/g, ' ').toLowerCase() : s => s;
-    const useKey = key !== '__none' && cols.includes(key);
-    const kj = useKey ? cols.indexOf(key) : -1;
-    const keyA = useKey ? r => norm(ia[kj] < 0 ? '' : r[ia[kj]]) : r => cols.map((_, j) => norm(ia[j] < 0 ? '' : r[ia[j]])).join('\u0001');
-    const keyB = useKey ? r => norm(ib[kj] < 0 ? '' : r[ib[kj]]) : r => cols.map((_, j) => norm(ib[j] < 0 ? '' : r[ib[j]])).join('\u0001');
+    const keyA = r => norm(ia[0] < 0 ? '' : r[ia[0]]);
+    const keyB = r => norm(ib[0] < 0 ? '' : r[ib[0]]);
 
     // index B: key -> list of row indexes (duplicates are paired in order)
     const mapB = new Map();
@@ -61,7 +56,7 @@ const handlers = {
       const bi = e.l[e.p++]; matchedB[bi] = 1;
       const rb = B.rows[bi];
       let d = null;
-      for (let j = 0; j < cols.length; j++) {
+      for (let j = 1; j < cols.length; j++) {
         const va = ia[j] < 0 ? '' : ra[ia[j]], vb = ib[j] < 0 ? '' : rb[ib[j]];
         if (va !== vb && (!loose || norm(va) !== norm(vb))) { (d || (d = [])).push(j); changedCols.add(j); }
       }
@@ -71,7 +66,7 @@ const handlers = {
 
     // which columns to display
     let show = cols.map((_, j) => j);
-    if (onlyChanged && useKey && cols.length > 8) show = show.filter(j => j === kj || changedCols.has(j));
+    if (onlyChanged) show = show.filter(j => j === 0 || changedCols.has(j));
     const pos = new Map(show.map((j, p) => [j, p]));
     const va = (r, idx, j) => idx[j] < 0 ? '' : r[idx[j]];
     const items = [];
@@ -81,7 +76,7 @@ const handlers = {
     for (const o of add) items.push({ t: 'add', rb: B.nums[o.bi], b: show.map(j => va(B.rows[o.bi], ib, j)) });
     return {
       cols: show.map(j => cols[j]), items,
-      hidden: cols.length - show.length, ignored: [...ign],
+      hidden: cols.length - show.length,
       counts: { rem: rem.length, chg: chg.length, add: add.length }
     };
   }

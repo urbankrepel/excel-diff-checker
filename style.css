@@ -47,3 +47,6 @@ th[data-s]{cursor:pointer;user-select:none}th[data-s]:hover{color:var(--ink)}th 
 .toolbar input,.toolbar select,.toolbar button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
 .toolbar input{flex:1 1 240px;min-width:160px}.toolbar select{max-width:200px}.toolbar button{cursor:pointer}
 .toolbar .cnt{color:var(--mute);font-size:12px;margin-left:auto}
+.hint{flex-basis:100%;font-size:13px;color:var(--mute)}.hint button{font:inherit;color:var(--acc);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline}
+.cmpbar{display:flex;gap:8px;margin-top:8px}.cmpbar button{font:inherit;font-size:12px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:3px 10px;cursor:pointer}
+.ign label.dis{opacity:.45}

@@ -20,7 +20,7 @@ const call = (type, payload, transfer) => new Promise((res, rej) => {
 
 /* ---------- state ---------- */
 const loaded = { a: false, b: false };
-let ignored = new Set(), allCols = [], RES = null, LIST = [], runToken = 0;
+let compare = new Set(), allCols = [], suggested = null, RES = null, LIST = [], runToken = 0;
 const show = { add: true, rem: true, chg: true };
 const showErr = t => { $('err').textContent = t || ''; };
 const setStatus = t => { $('status').textContent = t || ''; };
@@ -61,43 +61,69 @@ async function load(k, file) {
   } catch (e) { setStatus(''); showErr('Could not read ' + file.name + ': ' + e.message); }
 }
 
+/* ---------- saved preferences (match column + columns that count as a difference) ---------- */
+const PREF_KEY = 'excelDiff.prefs.v1';
+function loadPrefs() { try { return JSON.parse(localStorage.getItem(PREF_KEY)) || {}; } catch (e) { return {}; } }
+function savePrefs() {
+  try { localStorage.setItem(PREF_KEY, JSON.stringify({ key: $('key').value, compare: [...compare], trim: $('trim').checked, onlyd: $('onlyd').checked })); } catch (e) {}
+}
+// restore the two checkboxes straight away
+{ const p = loadPrefs(); if (p.trim === false) $('trim').checked = false; if (p.onlyd === false) $('onlyd').checked = false; }
+
 async function analyze() {
   setStatus('Analysing columns…');
   try {
     const r = await call('analyze', { sa: $('shA').value, sb: $('shB').value });
-    allCols = r.cols;
-    $('key').innerHTML = '<option value="__none">Whole row (no key)</option>' +
+    allCols = r.cols; suggested = r.suggested;
+    $('key').innerHTML = '<option value="">— choose a column —</option>' +
       r.cols.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
-    $('key').value = r.key || '__none';
-    ignored = new Set(r.ignored);
-    drawIgn();
+    // nothing is pre-selected on first use; a saved choice is restored only where the columns still exist
+    const p = loadPrefs();
+    $('key').value = p.key && r.cols.includes(p.key) ? p.key : '';
+    compare = new Set((p.compare || []).filter(c => r.cols.includes(c) && c !== $('key').value));
+    drawCmp();
     await run();
   } catch (e) { setStatus(''); showErr(e.message); }
 }
 
-function drawIgn() {
-  $('ign').innerHTML = allCols.map(c =>
-    `<label><input type="checkbox" data-c="${esc(c)}" ${ignored.has(c) ? 'checked' : ''}> ${esc(c)}</label>`).join('');
-  $('ignsum').textContent = 'Ignored columns (' + ignored.size + ')' +
-    (ignored.size ? ': ' + [...ignored].slice(0, 6).join(', ') + (ignored.size > 6 ? '…' : '') : '');
+function drawCmp() {
+  const key = $('key').value;
+  $('cmp').innerHTML = allCols.map(c =>
+    `<label class="${c === key ? 'dis' : ''}"><input type="checkbox" data-c="${esc(c)}" ${compare.has(c) ? 'checked' : ''} ${c === key ? 'disabled' : ''}> ${esc(c)}${c === key ? ' (match column)' : ''}</label>`).join('');
+  $('cmpsum').textContent = 'Columns that count as a difference (' + compare.size + ' selected)';
+  $('hint').innerHTML = !key && suggested
+    ? `Tip: <b>${esc(suggested)}</b> looks like a unique ID in both files. <button type="button" id="useSug">Use it as match column</button>` : '';
+  const b = $('useSug'); if (b) b.onclick = () => { $('key').value = suggested; onKeyChange(); };
 }
-$('ign').addEventListener('change', e => {
+$('cmp').addEventListener('change', e => {
   const c = e.target.dataset.c; if (c == null) return;
-  e.target.checked ? ignored.add(c) : ignored.delete(c);
-  drawIgn(); run();
+  e.target.checked ? compare.add(c) : compare.delete(c);
+  drawCmp(); savePrefs(); run();
 });
+$('cmpAll').onclick = () => { allCols.forEach(c => { if (c !== $('key').value) compare.add(c); }); drawCmp(); savePrefs(); run(); };
+$('cmpNone').onclick = () => { compare.clear(); drawCmp(); savePrefs(); run(); };
+function onKeyChange() { compare.delete($('key').value); drawCmp(); savePrefs(); run(); }
 $('shA').onchange = $('shB').onchange = analyze;
-$('key').onchange = $('trim').onchange = $('onlyd').onchange = run;
+$('key').onchange = onKeyChange;
+$('trim').onchange = $('onlyd').onchange = () => { savePrefs(); run(); };
 
 /* ---------- diff ---------- */
 async function run() {
   if (!(loaded.a && loaded.b)) return;
   const token = ++runToken;
+  if (!$('key').value || !compare.size) {   // first use: the user has to choose
+    RES = null; setStatus(''); $('summary').classList.add('hidden');
+    $('result').innerHTML = '<div class="msg"><b>Choose what to compare</b><br>' +
+      (!$('key').value ? '1. Pick the <b>match column</b> that identifies a row (e.g. an ID).<br>' : '') +
+      (!compare.size ? (!$('key').value ? '2. ' : '') + 'Tick the <b>columns that count as a difference</b>.<br>' : '') +
+      '<small>Your choice is saved in this browser.</small></div>';
+    return;
+  }
   setStatus('Comparing…');
   try {
     const r = await call('diff', {
       sa: $('shA').value, sb: $('shB').value, key: $('key').value,
-      ignored: [...ignored], loose: $('trim').checked, onlyChanged: $('onlyd').checked
+      compare: [...compare], loose: $('trim').checked, onlyChanged: $('onlyd').checked
     });
     if (token !== runToken) return;           // a newer run superseded this one
     RES = r; sort = { k: null, dir: 1 }; F = { q: '', col: 'all', chg: 'all' }; setStatus(''); render();
@@ -109,7 +135,7 @@ const ROW_H = 30, BUF = 10, COL_W = 160, W_ST = 100, W_ROW = 90;
 const LABEL = { add: '+ Added', rem: '− Removed', chg: '~ Changed' };
 
 function render() {
-  const { counts, cols, hidden, ignored: ign, items } = RES;
+  const { counts, cols, hidden, items } = RES;
   const sum = $('summary'); sum.classList.remove('hidden');
   sum.innerHTML = [['add', 'Added'], ['rem', 'Removed'], ['chg', 'Changed']].map(([k, l]) =>
     `<button class="chip ${k} ${show[k] ? '' : 'off'}" data-k="${k}"><span class="n">${counts[k].toLocaleString()}</span>${l}</button>`).join('');
@@ -119,7 +145,7 @@ function render() {
   const opt = (v, t, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>${esc(t)}</option>`;
   const tb = `<div class="toolbar"><input id="q" type="search" placeholder="Search values (old and new)…" value="${esc(F.q)}">` +
     `<select id="qcol" title="Search in column">${opt('all', 'All columns', F.col === 'all')}${cols.map((c, j) => opt(j, c, String(j) === F.col)).join('')}</select>` +
-    `<select id="qchg" title="Only rows where this column changed">${opt('all', 'Any change', F.chg === 'all')}${cols.map((c, j) => opt(j, 'Changed: ' + c, String(j) === F.chg)).join('')}</select>` +
+    `<select id="qchg" title="Only rows where this column changed">${opt('all', 'Any change', F.chg === 'all')}${cols.map((c, j) => j ? opt(j, 'Changed: ' + c, String(j) === F.chg) : '').join('')}</select>` +
     `<button id="qclr" type="button">Clear</button><span class="cnt" id="cnt"></span></div>`;
 
   const width = W_ST + W_ROW + cols.length * COL_W;
@@ -128,7 +154,7 @@ function render() {
     cols.map((x, j) => `<th data-s="${j}" title="${esc(x)}">${esc(x)}<i class="ar"></i></th>`).join('') + '</tr></thead><tbody id="tb"></tbody></table></div>';
   h += `<div class="note">Row numbers are Excel rows. Changed cells show <span style="color:var(--rem);text-decoration:line-through">old</span> → <b style="color:var(--add)">new</b>.</div>`;
   if (hidden) h += `<div class="note">${hidden} unchanged column(s) hidden (untick “Show only key + changed columns” to see them).</div>`;
-  if (ign.length) h += `<div class="note">Ignored when comparing: ${esc(ign.join(', '))}</div>`;
+  h += `<div class="note">Compared columns: ${esc([...compare].join(', '))}. Everything else is ignored.</div>`;
   $('result').innerHTML = h;
   $('wrap').addEventListener('scroll', schedulePaint, { passive: true });
   $('wrap').querySelector('thead').addEventListener('click', onSortClick);
