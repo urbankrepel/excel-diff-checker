@@ -1,0 +1,165 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/* ---------- worker RPC ---------- */
+const worker = new Worker('worker.js');
+const pending = new Map();
+let seq = 0;
+worker.onmessage = e => {
+  const m = e.data, p = pending.get(m.id);
+  if (!p) return;
+  pending.delete(m.id);
+  m.type === 'error' ? p.rej(new Error(m.message)) : p.res(m);
+};
+worker.onerror = e => showErr('Worker error: ' + e.message);
+const call = (type, payload, transfer) => new Promise((res, rej) => {
+  const id = ++seq; pending.set(id, { res, rej });
+  worker.postMessage({ id, type, ...payload }, transfer || []);
+});
+
+/* ---------- state ---------- */
+const loaded = { a: false, b: false };
+let ignored = new Set(), allCols = [], RES = null, LIST = [], runToken = 0;
+const show = { add: true, rem: true, chg: true };
+const showErr = t => { $('err').textContent = t || ''; };
+const setStatus = t => { $('status').textContent = t || ''; };
+
+/* ---------- file loading ---------- */
+for (const [k, id] of [['a', 'dropA'], ['b', 'dropB']]) {
+  const el = $(id), inp = el.querySelector('input');
+  inp.onchange = () => { if (inp.files[0]) load(k, inp.files[0]); inp.value = ''; };
+  ['dragenter', 'dragover'].forEach(ev => el.addEventListener(ev, e => { e.preventDefault(); el.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(ev => el.addEventListener(ev, e => { e.preventDefault(); el.classList.remove('over'); }));
+  el.addEventListener('drop', e => {          // two files on one box fill both
+    const fs = [...e.dataTransfer.files];
+    if (fs[0]) load(k, fs[0]);
+    if (fs[1]) load(k === 'a' ? 'b' : 'a', fs[1]);
+  });
+}
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => e.preventDefault());
+
+async function load(k, file) {
+  showErr('');
+  setStatus('Reading ' + file.name + '…');
+  try {
+    const buf = await file.arrayBuffer();
+    const r = await call('load', { side: k, buf }, [buf]);
+    loaded[k] = true;
+    const el = $(k === 'a' ? 'dropA' : 'dropB');
+    el.classList.add('loaded');
+    el.querySelector('b').textContent = file.name;
+    el.querySelector('small').textContent = r.sheets.length + ' sheet(s) · click to replace';
+    $(k === 'a' ? 'shA' : 'shB').innerHTML = r.sheets.map(n => `<option>${esc(n)}</option>`).join('');
+    if (loaded.a && loaded.b) {
+      const sa = $('shA').value;
+      if ([...$('shB').options].some(o => o.value === sa)) $('shB').value = sa;
+      $('opts').classList.remove('hidden');
+      await analyze();
+    } else setStatus('Now add the ' + (k === 'a' ? 'new' : 'old') + ' file.');
+  } catch (e) { setStatus(''); showErr('Could not read ' + file.name + ': ' + e.message); }
+}
+
+async function analyze() {
+  setStatus('Analysing columns…');
+  try {
+    const r = await call('analyze', { sa: $('shA').value, sb: $('shB').value });
+    allCols = r.cols;
+    $('key').innerHTML = '<option value="__none">Whole row (no key)</option>' +
+      r.cols.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+    $('key').value = r.key || '__none';
+    ignored = new Set(r.ignored);
+    drawIgn();
+    await run();
+  } catch (e) { setStatus(''); showErr(e.message); }
+}
+
+function drawIgn() {
+  $('ign').innerHTML = allCols.map(c =>
+    `<label><input type="checkbox" data-c="${esc(c)}" ${ignored.has(c) ? 'checked' : ''}> ${esc(c)}</label>`).join('');
+  $('ignsum').textContent = 'Ignored columns (' + ignored.size + ')' +
+    (ignored.size ? ': ' + [...ignored].slice(0, 6).join(', ') + (ignored.size > 6 ? '…' : '') : '');
+}
+$('ign').addEventListener('change', e => {
+  const c = e.target.dataset.c; if (c == null) return;
+  e.target.checked ? ignored.add(c) : ignored.delete(c);
+  drawIgn(); run();
+});
+$('shA').onchange = $('shB').onchange = analyze;
+$('key').onchange = $('trim').onchange = $('onlyd').onchange = run;
+
+/* ---------- diff ---------- */
+async function run() {
+  if (!(loaded.a && loaded.b)) return;
+  const token = ++runToken;
+  setStatus('Comparing…');
+  try {
+    const r = await call('diff', {
+      sa: $('shA').value, sb: $('shB').value, key: $('key').value,
+      ignored: [...ignored], loose: $('trim').checked, onlyChanged: $('onlyd').checked
+    });
+    if (token !== runToken) return;           // a newer run superseded this one
+    RES = r; setStatus(''); render();
+  } catch (e) { setStatus(''); showErr(e.message); }
+}
+
+/* ---------- rendering (virtualised) ---------- */
+const ROW_H = 30, BUF = 10, COL_W = 160, W_ST = 100, W_ROW = 90;
+const LABEL = { add: '+ Added', rem: '− Removed', chg: '~ Changed' };
+
+function render() {
+  const { counts, cols, hidden, ignored: ign, items } = RES;
+  const sum = $('summary'); sum.classList.remove('hidden');
+  sum.innerHTML = [['add', 'Added'], ['rem', 'Removed'], ['chg', 'Changed']].map(([k, l]) =>
+    `<button class="chip ${k} ${show[k] ? '' : 'off'}" data-k="${k}"><span class="n">${counts[k].toLocaleString()}</span>${l}</button>`).join('');
+  sum.querySelectorAll('.chip').forEach(b => b.onclick = () => { show[b.dataset.k] = !show[b.dataset.k]; render(); });
+
+  if (!items.length) { $('result').innerHTML = '<div class="msg">✅ No differences – the two sheets are identical.</div>'; LIST = []; return; }
+  LIST = items.filter(o => show[o.t]);
+  if (!LIST.length) { $('result').innerHTML = '<div class="msg">Nothing to show – turn a filter back on.</div>'; return; }
+
+  const width = W_ST + W_ROW + cols.length * COL_W;
+  let h = `<div class="wrap" id="wrap"><table style="width:${width}px"><colgroup><col style="width:${W_ST}px"><col style="width:${W_ROW}px">` +
+    cols.map(() => `<col style="width:${COL_W}px">`).join('') + '</colgroup><thead><tr><th>Status</th><th>Row</th>' +
+    cols.map(x => `<th title="${esc(x)}">${esc(x)}</th>`).join('') + '</tr></thead><tbody id="tb"></tbody></table></div>';
+  h += `<div class="note">${LIST.length.toLocaleString()} row(s) shown. Row numbers are Excel rows. Changed cells show <span style="color:var(--rem);text-decoration:line-through">old</span> → <b style="color:var(--add)">new</b>.</div>`;
+  if (hidden) h += `<div class="note">${hidden} unchanged column(s) hidden (untick “Show only key + changed columns” to see them).</div>`;
+  if (ign.length) h += `<div class="note">Ignored when comparing: ${esc(ign.join(', '))}</div>`;
+  $('result').innerHTML = h;
+  $('wrap').addEventListener('scroll', schedulePaint, { passive: true });
+  paint();
+}
+
+let raf = 0;
+function schedulePaint() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; paint(); }); }
+
+function paint() {
+  const wrap = $('wrap'); if (!wrap) return;
+  const n = LIST.length, ncol = RES.cols.length + 2;
+  const start = Math.max(0, Math.floor(wrap.scrollTop / ROW_H) - BUF);
+  const end = Math.min(n, Math.ceil((wrap.scrollTop + wrap.clientHeight) / ROW_H) + BUF);
+  const out = [];
+  if (start > 0) out.push(`<tr class="sp"><td colspan="${ncol}" style="height:${start * ROW_H}px"></td></tr>`);
+  for (let i = start; i < end; i++) out.push(rowHtml(LIST[i]));
+  if (end < n) out.push(`<tr class="sp"><td colspan="${ncol}" style="height:${(n - end) * ROW_H}px"></td></tr>`);
+  $('tb').innerHTML = out.join('');
+}
+
+function rowHtml(o) {
+  const nCols = RES.cols.length;
+  let h = `<tr class="${o.t}"><td class="st">${LABEL[o.t]}</td><td>${o.t === 'chg' ? o.ra + ' → ' + o.rb : (o.ra || o.rb)}</td>`;
+  if (o.t === 'chg') {
+    const d = new Set(o.d);
+    for (let j = 0; j < nCols; j++) {
+      if (d.has(j)) {
+        const ov = o.a[j], nv = o.b[j];
+        h += `<td class="diff" title="${esc(ov)} → ${esc(nv)}">${ov !== '' ? `<span class="o">${esc(ov)}</span>` : ''}<span class="nw">${esc(nv) || '∅'}</span></td>`;
+      } else h += `<td title="${esc(o.b[j])}">${esc(o.b[j])}</td>`;
+    }
+  } else {
+    const v = o.a || o.b;
+    for (let j = 0; j < nCols; j++) h += `<td title="${esc(v[j])}">${esc(v[j])}</td>`;
+  }
+  return h + '</tr>';
+}

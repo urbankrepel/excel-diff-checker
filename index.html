@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Excel Diff – Added, Removed, Changed Rows</title>
+<meta name="description" content="Compare two Excel or CSV files in your browser and see which rows were added, removed or changed. Nothing is uploaded.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<h1>Excel Diff</h1>
+<p class="sub">Drop the old and new spreadsheet (.xlsx, .xls, .csv) to see which rows were added, removed or changed. Files never leave your browser.</p>
+
+<div class="drops">
+  <label class="drop" id="dropA"><span class="tag">Old version</span><b>Drop file here</b><small>or click to browse</small><input type="file" accept=".xlsx,.xls,.xlsm,.csv,.ods"></label>
+  <label class="drop" id="dropB"><span class="tag">New version</span><b>Drop file here</b><small>or click to browse</small><input type="file" accept=".xlsx,.xls,.xlsm,.csv,.ods"></label>
+</div>
+<div class="err" id="err"></div>
+<div class="status" id="status"></div>
+
+<div class="opts hidden" id="opts">
+  <label>Old sheet<select id="shA"></select></label>
+  <label>New sheet<select id="shB"></select></label>
+  <label>Match rows by<select id="key"></select></label>
+  <label class="chk"><input type="checkbox" id="trim" checked> Ignore case &amp; extra spaces</label>
+  <label class="chk"><input type="checkbox" id="onlyd" checked> Show only key + changed columns</label>
+  <details class="ignd"><summary id="ignsum">Ignored columns</summary><div class="ign" id="ign"></div></details>
+</div>
+
+<div class="summary hidden" id="summary"></div>
+<div id="result"></div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
