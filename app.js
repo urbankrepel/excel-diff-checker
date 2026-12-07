@@ -100,7 +100,7 @@ async function run() {
       ignored: [...ignored], loose: $('trim').checked, onlyChanged: $('onlyd').checked
     });
     if (token !== runToken) return;           // a newer run superseded this one
-    RES = r; sort = { k: null, dir: 1 }; setStatus(''); render();
+    RES = r; sort = { k: null, dir: 1 }; F = { q: '', col: 'all', chg: 'all' }; setStatus(''); render();
   } catch (e) { setStatus(''); showErr(e.message); }
 }
 
@@ -116,21 +116,49 @@ function render() {
   sum.querySelectorAll('.chip').forEach(b => b.onclick = () => { show[b.dataset.k] = !show[b.dataset.k]; render(); });
 
   if (!items.length) { $('result').innerHTML = '<div class="msg">✅ No differences – the two sheets are identical.</div>'; LIST = []; return; }
-  BASE = items.filter(o => show[o.t]);
-  LIST = sortedList();
-  if (!LIST.length) { $('result').innerHTML = '<div class="msg">Nothing to show – turn a filter back on.</div>'; return; }
+  const opt = (v, t, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>${esc(t)}</option>`;
+  const tb = `<div class="toolbar"><input id="q" type="search" placeholder="Search values (old and new)…" value="${esc(F.q)}">` +
+    `<select id="qcol" title="Search in column">${opt('all', 'All columns', F.col === 'all')}${cols.map((c, j) => opt(j, c, String(j) === F.col)).join('')}</select>` +
+    `<select id="qchg" title="Only rows where this column changed">${opt('all', 'Any change', F.chg === 'all')}${cols.map((c, j) => opt(j, 'Changed: ' + c, String(j) === F.chg)).join('')}</select>` +
+    `<button id="qclr" type="button">Clear</button><span class="cnt" id="cnt"></span></div>`;
 
   const width = W_ST + W_ROW + cols.length * COL_W;
-  let h = `<div class="wrap" id="wrap"><table style="width:${width}px"><colgroup><col style="width:${W_ST}px"><col style="width:${W_ROW}px">` +
+  let h = tb + `<div class="wrap" id="wrap"><table style="width:${width}px"><colgroup><col style="width:${W_ST}px"><col style="width:${W_ROW}px">` +
     cols.map(() => `<col style="width:${COL_W}px">`).join('') + '</colgroup><thead><tr><th data-s="st">Status<i class="ar"></i></th><th data-s="row">Row<i class="ar"></i></th>' +
     cols.map((x, j) => `<th data-s="${j}" title="${esc(x)}">${esc(x)}<i class="ar"></i></th>`).join('') + '</tr></thead><tbody id="tb"></tbody></table></div>';
-  h += `<div class="note">${LIST.length.toLocaleString()} row(s) shown. Row numbers are Excel rows. Changed cells show <span style="color:var(--rem);text-decoration:line-through">old</span> → <b style="color:var(--add)">new</b>.</div>`;
+  h += `<div class="note">Row numbers are Excel rows. Changed cells show <span style="color:var(--rem);text-decoration:line-through">old</span> → <b style="color:var(--add)">new</b>.</div>`;
   if (hidden) h += `<div class="note">${hidden} unchanged column(s) hidden (untick “Show only key + changed columns” to see them).</div>`;
   if (ign.length) h += `<div class="note">Ignored when comparing: ${esc(ign.join(', '))}</div>`;
   $('result').innerHTML = h;
   $('wrap').addEventListener('scroll', schedulePaint, { passive: true });
   $('wrap').querySelector('thead').addEventListener('click', onSortClick);
+  $('q').addEventListener('input', e => { F.q = e.target.value; clearTimeout(qt); qt = setTimeout(applyFilters, 150); });
+  $('qcol').onchange = e => { F.col = e.target.value; applyFilters(); };
+  $('qchg').onchange = e => { F.chg = e.target.value; applyFilters(); };
+  $('qclr').onclick = () => { F = { q: '', col: 'all', chg: 'all' }; render(); };
+  applyFilters();
+}
+
+/* ---------- filtering: status chips + search + "changed in column" ---------- */
+let F = { q: '', col: 'all', chg: 'all' }, qt = 0;
+function hay(o, col) {                       // lower-cased searchable text, cached per item
+  const key = col === 'all' ? '_h' : '_h' + col;
+  if (o[key] === undefined) {
+    const parts = col === 'all' ? [...(o.a || []), ...(o.b || []), String(o.ra ?? ''), String(o.rb ?? '')]
+                                : [(o.a || [])[col] ?? '', (o.b || [])[col] ?? ''];
+    o[key] = parts.join('\u0001').toLowerCase();
+  }
+  return o[key];
+}
+function applyFilters() {
+  const q = F.q.trim().toLowerCase(), chg = F.chg === 'all' ? -1 : Number(F.chg);
+  BASE = RES.items.filter(o => show[o.t] &&
+    (chg < 0 || (o.t === 'chg' && o.d.includes(chg))) &&
+    (!q || hay(o, F.col).includes(q)));
+  LIST = sortedList();
+  $('cnt').textContent = LIST.length.toLocaleString() + ' of ' + RES.items.length.toLocaleString() + ' rows';
   updateArrows();
+  const w = $('wrap'); w.scrollTop = 0;
   paint();
 }
 
@@ -180,6 +208,7 @@ function paint() {
   const start = Math.max(0, Math.floor(wrap.scrollTop / ROW_H) - BUF);
   const end = Math.min(n, Math.ceil((wrap.scrollTop + wrap.clientHeight) / ROW_H) + BUF);
   const out = [];
+  if (!n) { $('tb').innerHTML = `<tr class="sp"><td colspan="${ncol}" style="text-align:left;padding:18px 12px;color:var(--mute)">No rows match the current filters.</td></tr>`; return; }
   if (start > 0) out.push(`<tr class="sp"><td colspan="${ncol}" style="height:${start * ROW_H}px"></td></tr>`);
   for (let i = start; i < end; i++) out.push(rowHtml(LIST[i]));
   if (end < n) out.push(`<tr class="sp"><td colspan="${ncol}" style="height:${(n - end) * ROW_H}px"></td></tr>`);

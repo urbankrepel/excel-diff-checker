@@ -43,3 +43,7 @@ td.diff .nw{color:var(--add);font-weight:600}
 .note{color:var(--mute);font-size:12px;margin-top:8px}
 .err{color:var(--rem);margin-top:10px}
 th[data-s]{cursor:pointer;user-select:none}th[data-s]:hover{color:var(--ink)}th .ar{font-style:normal;color:var(--acc)}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.toolbar input,.toolbar select,.toolbar button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.toolbar input{flex:1 1 240px;min-width:160px}.toolbar select{max-width:200px}.toolbar button{cursor:pointer}
+.toolbar .cnt{color:var(--mute);font-size:12px;margin-left:auto}
